@@ -1,0 +1,106 @@
+# @package _global_
+# On-the-fly TSE training on simulated conversations, after MERL's Real-TSE system
+# (arXiv:2612.20747, "stage 2"; tech report arXiv:2607.09043).
+#
+# The papers only say that they use "a modified FastMSS". Values marked [paper] or
+# [report] come from the two texts. Values marked [open] are NOT reported: they are
+# choices made here.
+#
+# 1. Prepare the cuts and the simulated rooms, once (offline):
+#      fastmss-sim --config-name tse/merl output_dir=... manifest_dir=... \
+#          manifest_prefix=... 'dset_splits=[...]'
+# 2. Train from the same config:
+#      fastmss.online.build_tse_dataset(cfg)
+
+n_jobs: 16
+stage: 0
+stop_stage: 3 # rooms are the last offline step; mixtures are made during training
+samplerate: 16000
+seed: 0
+
+output_dir: ${oc.env:SIM_OUT_ROOT}/tse_merl
+data_dir: null
+rir_dir: null
+hydra:
+  run:
+    dir: ${output_dir}
+
+# ---- source speech ----
+manifest_dir: null
+manifest_prefix: librispeech
+dset_splits: []
+exclude_speakers: null
+split_fa_factor: 0.2
+max_utt_duration: 20
+min_utt_duration: 0.0
+min_spk_utt: 5
+drop_without_align: true
+# Stage 1 cutset(s) to train from; a list combines several prepared corpora
+cuts: ${output_dir}/manifests/all_cuts.jsonl.gz
+
+# ---- conversation ---- [open]: no turn-taking setting is reported. These are the
+# CALLHOME statistics with boosted overlap that worked best for target-speaker ASR
+# in the FastMSS paper (recipes/paper/ts_asr/table1/callhome_boosted.yaml).
+duration: 30
+min_max_spk: [2, 5]
+max_concurrent_speakers: 4
+use_markov: false
+hmm_fit_transitions_to: null
+boost_overlap_factor: 2.0
+base_gain: [-35, -8]
+rel_gain: [-12, 5]
+speed_perturb: false
+use_fir: false
+
+# ---- training example ----
+epoch_size: 100000 # [open]
+crop_dur: 8.0 # [paper]
+min_target_speech: 1.0 # [open] s of the target's words in the crop; the paper only requires presence
+absent_prob: 0.05 # [report] enrollment of a speaker who is not in the mixture, zero target
+enroll_dur: [5.0, 10.0] # [open] s
+# [open] "early" keeps the direct path plus early_ms of reflections. 10 ms matches the
+# 160-tap filter that projects the pseudo-targets of their stages 3 and 4.
+target_type: early
+early_ms: 10
+
+# ---- reverberation ---- drawn separately for mixture and enrollment
+reverb_prob: 0.8 # [paper]
+rir_sources:
+  - name: dns4
+    weight: 0.8 # [paper]
+    path: ${oc.env:DNS4_RIR_ROOT} # folder, or a .txt file list
+    exclude: "(?i)noise[^/]*$" # RIRS_NOISES also holds isotropic noise recordings
+  - name: simulated
+    weight: 0.2 # [paper]
+    path: ${output_dir}/all_rooms.json
+
+# Simulated rooms (stage 3 of fastmss-sim)
+reverberate: true
+save_anechoic: false
+n_rirs: 2000 # [open]
+n_pos_rirs: 10 # [open]
+room_sz: [10, 20] # [paper]
+room_width: [10, 20] # [paper]
+room_ceiling: [3, 7] # [paper]
+rt60: [0.3, 1.0] # [open] the paper only says "longer echoes"
+delta_dist: 0.5
+use_rand_ism: false
+rand_disp: 0.0
+mic_type: single
+
+# ---- noise ---- drawn separately for mixture and enrollment
+noise_prob: 0.8 # [paper]
+snr_range: [-5, 15] # [paper] dB, relative to the speech-active part of the signal
+noise_corpora: # [paper] corpora and weights; path is a folder or a .txt file list
+  - {name: chime3, weight: 0.15, path: "${oc.env:NOISE_ROOT}/chime3"}
+  - {name: wham, weight: 0.15, path: "${oc.env:NOISE_ROOT}/wham"}
+  - {name: wind, weight: 0.15, path: "${oc.env:NOISE_ROOT}/wind"}
+  - {name: demand, weight: 0.11, path: "${oc.env:NOISE_ROOT}/demand"}
+  - {name: dns4, weight: 0.11, path: "${oc.env:NOISE_ROOT}/dns4"}
+  - {name: fma, weight: 0.11, path: "${oc.env:NOISE_ROOT}/fma"}
+  - {name: fsd50k, weight: 0.11, path: "${oc.env:NOISE_ROOT}/fsd50k"}
+  # [open] MUSAN's speech part is left out: it would act as an unlabeled talker
+  - {name: musan, weight: 0.11, path: "${oc.env:NOISE_ROOT}/musan", exclude: "/speech/"}
+# sim.py's own noise stage is not used here
+add_noise: false
+noise_folders: null

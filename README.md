@@ -179,6 +179,38 @@ FastMSS uses a 4-state HMM to model conversational dynamics. At each turn bounda
 
 Transition probabilities can be set to uniform (`flat`), fitted to a target corpus via `hmm_fit_transitions_to`, or manually specified via `hmm_params.p_ind`. The `boost_overlap_factor` parameter scales the interruption and backchannel probabilities to increase or decrease overall overlap.
 
+## On-the-fly Target Speaker Extraction Data
+
+`fastmss/online.py` generates (mixture, target, enrollment) triplets inside the data loader instead of writing meetings to disk. `recipes/tse/merl.yaml` follows the conversational pre-training stage of MERL's Real-TSE system ([arXiv:2612.20747](https://arxiv.org/abs/2612.20747)) and marks every value that the papers do not report as `[open]`.
+
+```bash
+export SIM_OUT_ROOT=/path/to/output DNS4_RIR_ROOT=/path/to/dns4/impulse_responses NOISE_ROOT=/path/to/noises
+
+# Once: split the source cuts and simulate the rooms (reads manifests/librispeech_<split>.jsonl.gz)
+fastmss-sim --config-name tse/merl manifest_dir=/path/to/manifests 'dset_splits=[cutset_train-clean-100]'
+
+# Optional: listen to examples and time the loader
+python -m fastmss.recipes.tse_preview --out /tmp/preview --num 8 --bench 50
+```
+
+```python
+from omegaconf import OmegaConf
+from torch.utils.data import DataLoader
+from fastmss.online import build_tse_dataset, collate_tse
+
+dataset = build_tse_dataset(OmegaConf.load("fastmss/recipes/tse/merl.yaml"))
+loader = DataLoader(dataset, batch_size=16, num_workers=8, collate_fn=collate_tse)
+for epoch in range(n_epochs):
+    dataset.set_epoch(epoch)  # new conversations every epoch
+    for batch in loader:
+        batch["mixture"], batch["target"], batch["enrollment"], batch["enrollment_len"]
+```
+
+- **Enrollment**: from recordings of the target speaker that do not occur in the conversation, with its own RIR, noise and level.
+- **Absent target**: with `absent_prob`, the enrollment is of a speaker outside the conversation and the target is zero.
+- **RIRs and noise**: each is a weighted list of sources (`rir_sources`, `noise_corpora`). All speakers of a mixture share a room. Other sampling rates are resampled when read.
+- **Reproducibility**: an item depends only on `(seed, epoch, index)`, not on the number of workers.
+
 ## Reproducing Paper Experiments
 
 The `fastmss/recipes/paper/` directory contains the exact configs used in the Interspeech 2026 paper. To run them, override the config name:
