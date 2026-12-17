@@ -216,6 +216,10 @@ def main(cfg: DictConfig) -> None:
     def _is_done(path):
         return Path(path).exists()
 
+    def _stop_after(stage):
+        stop_stage = cfg.get("stop_stage")
+        return stop_stage is not None and stop_stage <= stage
+
     logger.info(f"data_dir={data_dir}  rir_dir={rir_dir}  output_dir={cfg.output_dir}")
 
     # ------------------------------------------------------------------ #
@@ -290,6 +294,9 @@ def main(cfg: DictConfig) -> None:
         all_cuts.to_file(os.path.join(data_dir, "manifests", "all_cuts.jsonl.gz"))
         _mark_done(Path(data_dir) / "manifests" / ".done_stage1")
 
+    if _stop_after(1):
+        return
+
     # ------------------------------------------------------------------ #
     # Stage 2: Noise preparation
     # ------------------------------------------------------------------ #
@@ -347,6 +354,9 @@ def main(cfg: DictConfig) -> None:
             logger.info(f"Noise files paths saved in {out_file}")
             _mark_done(Path(cfg.output_dir) / "manifests" / ".done_stage2")
 
+    if _stop_after(2):
+        return
+
     # ------------------------------------------------------------------ #
     # Stage 3: RIR simulation  (-> rir_dir)
     # ------------------------------------------------------------------ #
@@ -379,6 +389,9 @@ def main(cfg: DictConfig) -> None:
             with open(out_file, "w") as f:
                 json.dump(all_rooms, f, indent=4)
             _mark_done(Path(rir_dir) / ".done_stage3")
+
+    if _stop_after(3):
+        return
 
     # ------------------------------------------------------------------ #
     # Stage 4: Meeting simulation  (-> output_dir)
@@ -464,6 +477,9 @@ def main(cfg: DictConfig) -> None:
             )
 
         _mark_done(Path(cfg.output_dir) / "manifests" / ".done_stage4")
+
+    if _stop_after(4):
+        return
 
     # ------------------------------------------------------------------ #
     # Stage 5: RTTM + NeMo manifest generation (optional)

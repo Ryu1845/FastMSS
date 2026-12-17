@@ -41,7 +41,10 @@ class RIRSimulator:
         # Sample RIRs for each meeting so that speaker can change position
         while True:
             l = np.random.uniform(*self.cfg.room_sz)
-            w = np.random.uniform(l / 2, self.cfg.room_sz[-1])
+            if getattr(self.cfg, "room_width", None) is not None:
+                w = np.random.uniform(*self.cfg.room_width)
+            else:
+                w = np.random.uniform(l / 2, self.cfg.room_sz[-1])
             z = np.random.uniform(*self.cfg.room_ceiling)
             room_dim = [l, w, z]
             rt60 = np.random.uniform(*self.cfg.rt60)  # sample random RT60

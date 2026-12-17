@@ -3,6 +3,7 @@
 # ============================================================
 n_jobs: 8
 stage: 0
+stop_stage: null   # last stage to run (null = all)
 samplerate: 16000
 seed: null
 
@@ -62,6 +63,7 @@ n_rirs: 5000
 n_pos_rirs: 50
 rt60: [0.1, 0.7]
 room_sz: [5, 10]
+room_width: null   # width range; null = between half the length and room_sz[1]
 room_ceiling: [3, 5]
 delta_dist: 0.5
 use_rand_ism: false

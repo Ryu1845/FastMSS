@@ -62,8 +62,12 @@ class ConversationalMeetingSimulator:
         spk2cuts,
         rirs=None,
         noise_files=None,
+        rng=None,
     ):
         super().__init__()
+
+        # Anything with the numpy.random API; by default the global generator.
+        self.rng = rng if rng is not None else np.random
 
         self.output_dir = output_dir
         self.cfg = cfg
@@ -98,12 +102,12 @@ class ConversationalMeetingSimulator:
 
     def sample_exponential_duration(self, beta: float) -> float:
         """Sample duration from exponential distribution"""
-        return np.random.exponential(beta)
+        return self.rng.exponential(beta)
 
     def sample_overlap_ratio(self, beta: float) -> float:
         """Sample overlap ratio from truncated exponential distribution"""
         # Sample from exponential and truncate to [epsilon, 1-epsilon]
-        ratio = np.random.exponential(beta)
+        ratio = self.rng.exponential(beta)
         return np.clip(ratio, self.epsilon, 1.0 - self.epsilon)
 
     def get_offset(self, prev_cut, prev_offset, prev_offset_spk, transition_type):
@@ -150,7 +154,7 @@ class ConversationalMeetingSimulator:
             probs = self.hmm_params.p_ind
 
         # Sample transition type
-        transition_idx = np.random.choice(len(TransitionType), p=probs)
+        transition_idx = self.rng.choice(len(TransitionType), p=probs)
         return list(TransitionType)[transition_idx]
 
     def find_valid_offset(
@@ -284,7 +288,7 @@ class ConversationalMeetingSimulator:
             return audio
 
         # Calculate maximum allowed noise level (5 dB below min speech level)
-        max_noise_level_db = min_speech_level_db + np.random.uniform(*range_db_offset)
+        max_noise_level_db = min_speech_level_db + self.rng.uniform(*range_db_offset)
 
         # Generate random noise level between 0 and max allowed
         # Using a range that gives reasonable noise levels
@@ -292,7 +296,7 @@ class ConversationalMeetingSimulator:
         noise_rms = 10 ** (max_noise_level_db / 20.0)
 
         # Generate Gaussian noise
-        noise = np.random.normal(0, noise_rms, audio.shape)
+        noise = self.rng.normal(0, noise_rms, audio.shape)
 
         # Add noise to signal
         noisy_audio = audio + noise
@@ -318,7 +322,7 @@ class ConversationalMeetingSimulator:
             # Keep sampling until we have enough (accounting for crossfading loss)
             while total_sampled < tgt_len:
                 # Sample a noise file
-                c_noise_file = str(np.random.choice(self.noise_files))
+                c_noise_file = str(self.rng.choice(self.noise_files))
                 info = sf.SoundFile(c_noise_file)
                 assert info.samplerate == self.cfg.samplerate
 
@@ -342,7 +346,7 @@ class ConversationalMeetingSimulator:
 
                 if available_length > read_length:
                     # Read a random segment from this file
-                    cursor = np.random.randint(0, available_length - read_length)
+                    cursor = self.rng.randint(0, available_length - read_length)
                     c_noise, _ = sf.read(
                         c_noise_file, start=cursor, stop=cursor + read_length
                     )
@@ -353,7 +357,7 @@ class ConversationalMeetingSimulator:
                 # Handle multi-channel noise by selecting a random channel
                 if c_noise.ndim > 1:
                     if c_noise.shape[-1] > 1:
-                        ch = np.random.randint(0, c_noise.shape[-1])
+                        ch = self.rng.randint(0, c_noise.shape[-1])
                         c_noise = c_noise[:, ch]
 
                 # Normalize each segment before concatenation to unit RMS
@@ -382,12 +386,12 @@ class ConversationalMeetingSimulator:
             c_noise = c_noise / (rms + 1e-8)
         else:
             # Original single-noise behavior
-            c_noise_file = str(np.random.choice(self.noise_files))
+            c_noise_file = str(self.rng.choice(self.noise_files))
             info = sf.SoundFile(c_noise_file)
             assert info.samplerate == self.cfg.samplerate
 
             if len(info) > tgt_len:
-                cursor = np.random.randint(0, len(info) - tgt_len)
+                cursor = self.rng.randint(0, len(info) - tgt_len)
             else:
                 cursor = 0
 
@@ -395,7 +399,7 @@ class ConversationalMeetingSimulator:
 
             if c_noise.ndim > 1:
                 if c_noise.shape[-1] > 1:
-                    ch = np.random.randint(0, c_noise.shape[-1])
+                    ch = self.rng.randint(0, c_noise.shape[-1])
                     c_noise = c_noise[:, ch]
 
             if c_noise.shape[0] < tgt_len:
@@ -407,7 +411,7 @@ class ConversationalMeetingSimulator:
             c_noise = c_noise / (rms + 1e-8)
 
         # Calculate maximum allowed noise level (5 dB below min speech level)
-        max_noise_level_db = min_speech_level_db + np.random.uniform(*range_db_offset)
+        max_noise_level_db = min_speech_level_db + self.rng.uniform(*range_db_offset)
 
         # Apply target noise level (gain)
         noise_rms = 10 ** (max_noise_level_db / 20.0)
@@ -442,7 +446,7 @@ class ConversationalMeetingSimulator:
         # Convert target level from dB to linear scale
         # Assuming 0 dB corresponds to RMS = 1.0
         if isinstance(target_level_db, (list, np.ndarray)):
-            target_level_db = np.random.choice(target_level_db)
+            target_level_db = self.rng.choice(target_level_db)
 
         target_rms_linear = 10 ** (target_level_db / 20.0)
 
@@ -454,18 +458,18 @@ class ConversationalMeetingSimulator:
 
         return normalized_audio, gain
 
-    def gen_audio(self, indx):
-        # Resolve OmegaConf to SimpleNamespace once to avoid __getattr__ overhead
-        if not isinstance(self.cfg, SimpleNamespace):
-            from omegaconf import OmegaConf
+    def plan_meeting(self, sampled_spk):
+        """
+        Lay out a conversation between the given speakers, without loading audio.
 
-            self.cfg = SimpleNamespace(**OmegaConf.to_container(self.cfg, resolve=True))
+        Args:
+            sampled_spk: Speaker IDs taking part in the meeting
 
-        min_spk, max_spk = self.cfg.min_max_spk
-        n_speakers = np.random.randint(min_spk, max_spk + 1)
+        Returns:
+            utterances (MonoCuts), offsets (s), transition types, and the end time
+            of the last placed utterance (s)
+        """
         target_dur = self.cfg.duration
-
-        sampled_spk = np.random.choice(self.speakers, n_speakers, replace=False)
 
         current_time = 0
         utt_indx = 0
@@ -479,13 +483,6 @@ class ConversationalMeetingSimulator:
         offsets = []
         transition_types = []
 
-        # Conditional FIR: only create fir_highpass if use_fir is True
-        if self.cfg.use_fir:
-            fir_highpass = self.create_fir_highpass(40, 63)
-
-        if self.rirs is not None:
-            c_room_rirs = self.rirs[np.random.randint(0, len(self.rirs))]
-
         while current_time < target_dur or len(seen_speakers) < len(sampled_spk):
 
             transition_type = self.select_transition_type(prev_transition)
@@ -495,27 +492,27 @@ class ConversationalMeetingSimulator:
                     current_speaker = prev_speaker
                 else:
                     # random choice of next speaker first utterance
-                    current_speaker = np.random.choice(sampled_spk)
+                    current_speaker = self.rng.choice(sampled_spk)
             else:
                 # Different speaker
                 if prev_speaker is not None:
                     available_speakers = [s for s in sampled_spk if s != prev_speaker]
-                    current_speaker = np.random.choice(available_speakers)
+                    current_speaker = self.rng.choice(available_speakers)
                 else:
-                    current_speaker = np.random.choice(sampled_spk)
+                    current_speaker = self.rng.choice(sampled_spk)
 
-            cut = np.random.choice(self.spk2cuts[current_speaker])
+            cut = self.rng.choice(self.spk2cuts[current_speaker])
 
             # Load audio # optionally perturb speed here ? I think it is faster with torchaudio.
             if self.cfg.speed_perturb:
                 # keep these fixed
-                factor = np.random.uniform(*self.cfg.speed_perturb_range)
+                factor = self.rng.uniform(*self.cfg.speed_perturb_range)
                 cut = cut.perturb_speed(factor)
 
             c_spk = cut.supervisions[0].speaker
 
             if utt_indx == 0:
-                initial_offset = np.random.uniform(self.start_offset)
+                initial_offset = self.rng.uniform(self.start_offset)
                 offsets.append(initial_offset)
                 utterances.append(cut)
                 transition_types.append(None)
@@ -564,11 +561,40 @@ class ConversationalMeetingSimulator:
 
             current_time = prev_offset + cut.duration
 
-        base_gain = np.random.uniform(*self.cfg.base_gain)
+        return utterances, offsets, transition_types, current_time
+
+    def sample_speech_levels(self, n_utterances):
+        """Sample one speech level (dB) per utterance, around a shared base gain."""
+        base_gain = self.rng.uniform(*self.cfg.base_gain)
         speech_lvls = []
-        for _ in utterances:
-            c_gain = np.random.uniform(*self.cfg.rel_gain)
+        for _ in range(n_utterances):
+            c_gain = self.rng.uniform(*self.cfg.rel_gain)
             speech_lvls.append(base_gain + c_gain)
+        return speech_lvls
+
+    def gen_audio(self, indx):
+        # Resolve OmegaConf to SimpleNamespace once to avoid __getattr__ overhead
+        if not isinstance(self.cfg, SimpleNamespace):
+            from omegaconf import OmegaConf
+
+            self.cfg = SimpleNamespace(**OmegaConf.to_container(self.cfg, resolve=True))
+
+        min_spk, max_spk = self.cfg.min_max_spk
+        n_speakers = self.rng.randint(min_spk, max_spk + 1)
+
+        sampled_spk = self.rng.choice(self.speakers, n_speakers, replace=False)
+
+        # Conditional FIR: only create fir_highpass if use_fir is True
+        if self.cfg.use_fir:
+            fir_highpass = self.create_fir_highpass(40, 63)
+
+        if self.rirs is not None:
+            c_room_rirs = self.rirs[self.rng.randint(0, len(self.rirs))]
+
+        utterances, offsets, transition_types, current_time = self.plan_meeting(
+            sampled_spk
+        )
+        speech_lvls = self.sample_speech_levels(len(utterances))
 
         # fetch the maximum length
         output_audio = np.zeros((1, int(current_time * self.cfg.samplerate)))
@@ -584,7 +610,7 @@ class ConversationalMeetingSimulator:
             spk2audio = {}
             spk2audio_anechoic = {}
 
-        do_reverb = self.cfg.reverberate and np.random.random() < getattr(
+        do_reverb = self.cfg.reverberate and self.rng.random() < getattr(
             self.cfg, "reverb_prob", 1.0
         )
         for cut, offset, c_speech_lvl in zip(utterances, offsets, speech_lvls):
@@ -602,7 +628,7 @@ class ConversationalMeetingSimulator:
             if do_reverb:
                 # Simple random RIR selection (not position-aware)
                 c_spk = cut.supervisions[0].speaker
-                c_rir_file = str(np.random.choice(c_room_rirs))
+                c_rir_file = str(self.rng.choice(c_room_rirs))
 
                 c_rir, fs = sf.read(c_rir_file)
                 assert fs == self.cfg.samplerate
@@ -687,7 +713,7 @@ class ConversationalMeetingSimulator:
         # if we have noise we can add that too. e.g. wham and sins, qut etc
 
         noise_prob = getattr(self.cfg, "noise_probability_global", 1.0)
-        if self.cfg.add_noise and np.random.random() < noise_prob:
+        if self.cfg.add_noise and self.rng.random() < noise_prob:
             min_lvl = min(speech_lvls)
             if self.noise_files is None:
                 output_audio = self.add_gaussian_noise(output_audio, min_lvl, (-30, 3))
