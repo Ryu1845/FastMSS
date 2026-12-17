@@ -222,6 +222,20 @@ def test_noise_is_resampled_and_unit_rms(data):
     assert np.sqrt(np.mean(noise**2)) == pytest.approx(1.0, abs=1e-4)
 
 
+def test_noise_whose_sound_is_trimmed_away_is_not_used(data, tmp_path):
+    # Sound only in the last 0.25 s, which the reader fetches for a crossfade but
+    # the output of 2 s leaves out: normalizing the remaining zeros gives NaN.
+    late = np.zeros(int(2.5 * SR))
+    late[-SR // 4 :] = 0.1
+    sf.write(tmp_path / "late.wav", late, SR)
+    sf.write(tmp_path / "good.wav", np.random.RandomState(0).randn(4 * SR) * 0.1, SR)
+    bank = NoiseBank([dict(name="n", weight=1, path=str(tmp_path))], SR)
+    rng = np.random.RandomState(0)
+    for _ in range(30):
+        _, noise = bank.sample(rng, 2 * SR)
+        assert np.sqrt(np.mean(noise**2)) == pytest.approx(1.0, abs=1e-4)
+
+
 def test_items_do_not_depend_on_workers_and_change_with_the_epoch(data):
     ds = make(data, reverb_prob=0.8, noise_prob=0.8, epoch_size=12)
     reference = [ds[i] for i in range(12)]

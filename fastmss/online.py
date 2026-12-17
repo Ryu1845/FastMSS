@@ -170,6 +170,8 @@ class NoiseBank:
         while total < n:
             path = files[rng.randint(len(files))]
             seg = self._read(rng, path, n - total + self.crossfade)
+            # Only what the output will hold, so that silence is judged on that
+            seg = seg[: n - total + min(self.crossfade, len(seg) // 4, total)]
             rms = np.sqrt(np.mean(seg**2)) if len(seg) else 0.0
             if rms < 1e-5:  # digital silence: scaling it up would give garbage
                 failures += 1
@@ -178,7 +180,7 @@ class NoiseBank:
                 continue
             segments.append(seg / rms)
             # What the crossfade in concatenate_audio_with_crossfade consumes
-            overlap = min(self.crossfade, len(seg) // 4, total) if total else 0
+            overlap = min(self.crossfade, len(seg) // 4, total)
             total += len(seg) - overlap
         noise = concatenate_audio_with_crossfade(segments, self.crossfade)[:n]
         return self.names[corpus], noise / np.sqrt(np.mean(noise**2))
